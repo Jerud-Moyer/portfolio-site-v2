@@ -211,7 +211,10 @@ function createScrollMonitor() {
 
   const inSection = (sectionId: SectionId) => {
     const { start, end } = sectionBreaks.value[sectionId]
-    return scrollY.value > start && scrollY.value < end
+    // The page's max scroll position is the last section's end (overscroll can
+    // even exceed it), so the last section has to stay active past that point.
+    const isLast = sectionId === SECTION_IDS[SECTION_IDS.length - 1]
+    return scrollY.value > start && (isLast || scrollY.value < end)
   }
 
   const headerConfig = computed(() => HEADER_PROFILES[profile.value])

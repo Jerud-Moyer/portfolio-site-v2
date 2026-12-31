@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useEmailService, type Email } from '@/composables/useEmailService'
+import { EmailServiceError, useEmailService, type EmailInput } from '@/composables/useEmailService'
 import { ref, computed } from 'vue'
 
 const props = defineProps({
@@ -8,6 +8,12 @@ const props = defineProps({
     required: true,
   },
 })
+
+// limits enforced by the email API
+const MAX_NAME_LENGTH = 100
+const MAX_MESSAGE_LENGTH = 5000
+// a single address like name@example.com
+const EMAIL_PATTERN = /^[^\s@,;<>]+@[^\s@,;<>.]+(\.[^\s@,;<>.]+)+$/
 
 const emailService = useEmailService()
 
@@ -19,11 +25,12 @@ const message = ref<string>('')
 const feedBack = ref<string>('')
 const showFeedback = ref<boolean>(false)
 const encounteredError = ref<boolean>(false)
+const isSending = ref<boolean>(false)
 
-const userInput = computed<Partial<Email>>(() => ({
-  name: name.value,
-  senderEmail: email.value,
-  message: message.value,
+const userInput = computed<EmailInput>(() => ({
+  name: name.value.trim(),
+  senderEmail: email.value.trim(),
+  message: message.value.trim(),
 }))
 
 const clearForm = () => {
@@ -32,36 +39,56 @@ const clearForm = () => {
   message.value = ''
 }
 
-const canSubmit = computed(
-  () =>
-    name.value.trim().length > 0 &&
-    email.value.trim().length > 0 &&
-    message.value.trim().length > 0,
-)
+const getValidationError = ({ name, senderEmail, message }: EmailInput): string | null => {
+  if (!name || !senderEmail || !message) return 'Please fill out all fields.'
+  if (name.length > MAX_NAME_LENGTH) {
+    return `Please keep your name to ${MAX_NAME_LENGTH} characters or fewer.`
+  }
+  if (!EMAIL_PATTERN.test(senderEmail)) {
+    return 'Please enter a valid email address, like name@example.com.'
+  }
+  if (message.length > MAX_MESSAGE_LENGTH) {
+    return `Please shorten your message to ${MAX_MESSAGE_LENGTH} characters (currently ${message.length}).`
+  }
+  return null
+}
+
+const getSendErrorMessage = (err: unknown): string => {
+  if (err instanceof EmailServiceError) {
+    if (err.status === 400) return err.message
+    if (err.status === 429) {
+      return 'Too many messages sent. Please wait 15 minutes and try again.'
+    }
+  }
+  return 'There was a problem sending your message, please try again.'
+}
+
+const showMessage = (text: string, isError: boolean) => {
+  feedBack.value = text
+  encounteredError.value = isError
+  showFeedback.value = true
+}
 
 const handleSendEmail = async () => {
+  if (isSending.value) return
   showFeedback.value = false
-  encounteredError.value = false
 
-  if (!canSubmit.value) {
-    feedBack.value = 'please fill out all fields'
-    showFeedback.value = true
-    encounteredError.value = true
+  const validationError = getValidationError(userInput.value)
+  if (validationError) {
+    showMessage(validationError, true)
     return
   }
 
+  isSending.value = true
   try {
-    const res = await emailService.sendMessage(userInput.value)
-    if (res.status && res.status === 'success') {
-      clearForm()
-      feedBack.value = 'Thank you!'
-    }
+    await emailService.sendMessage(userInput.value)
+    clearForm()
+    showMessage('Thank you!', false)
   } catch (err) {
     console.error(err)
-    encounteredError.value = true
-    feedBack.value = 'There was a problem sending your message, please try again.'
+    showMessage(getSendErrorMessage(err), true)
   } finally {
-    showFeedback.value = true
+    isSending.value = false
   }
 }
 </script>
@@ -95,24 +122,30 @@ const handleSendEmail = async () => {
             <TextArea :rows="7" class="w-full shadow-md shadow-gunmetal" v-model="message" />
           </FloatLabel>
         </div>
-        <div class="p-8 flex justify-end">
+        <div class="p-8 flex items-center justify-end gap-4">
+          <p
+            v-if="showFeedback"
+            class="grow animate-fade-in font-montserrat font-bold text-center text-shadow-sm text-shadow-lemon-chiffon"
+            :class="
+              encounteredError
+                ? 'text-sm sm:text-base text-red-800'
+                : 'text-2xl sm:text-4xl text-graphite'
+            "
+            role="status"
+          >
+            {{ feedBack }}
+          </p>
           <Button
-            label="Submit"
+            :label="isSending ? 'Sending...' : 'Submit'"
+            :disabled="isSending"
             variant="outlined"
             severity="secondary"
-            class="shadow-md shadow-gunmetal"
+            class="shrink-0 shadow-md shadow-gunmetal"
             @click="handleSendEmail()"
           />
         </div>
       </div>
     </div>
-    <p
-      class="absolute animate-fade-in bottom-8 left-1/2 -translate-x-1/2 text-4xl font-montserrat font-bold text-center text-shadow-sm text-shadow-lemon-chiffon"
-      :class="encounteredError ? 'text-red-800' : 'text-graphite'"
-      v-if="showFeedback"
-    >
-      {{ feedBack }}
-    </p>
   </div>
 </template>
 
