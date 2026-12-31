@@ -1,31 +1,42 @@
 export interface Email {
   name: string
-  receiver: string
   clientName: string
   senderEmail: string
   message: string
   flag: string
 }
 
+export type EmailInput = Pick<Email, 'name' | 'senderEmail' | 'message'>
+
 interface EmailResponse {
   status: string
 }
 
+export class EmailServiceError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+    this.name = 'EmailServiceError'
+  }
+}
+
 export function useEmailService() {
   const emailUrl = import.meta.env.VITE_EMAIL_URL
-  const emailReceiver = import.meta.env.VITE_EMAIL_RECEIVER
 
+  // Resolves only when the API confirms success; throws in every other case.
   const sendMessage = async ({
     name,
     senderEmail,
     message,
-  }: Partial<Email>): Promise<EmailResponse> => {
+  }: EmailInput): Promise<EmailResponse> => {
     const fullMessage: Email = {
-      receiver: emailReceiver,
+      // the API uses clientName to decide who gets the email
       clientName: 'portfolio',
-      name: name as string,
-      senderEmail: senderEmail as string,
-      message: message as string,
+      name,
+      senderEmail,
+      message,
       flag: 'This email was sent from the portolio contact form',
     }
 
@@ -37,8 +48,11 @@ export function useEmailService() {
       body: JSON.stringify(fullMessage),
     })
 
-    const json = await res.json()
-    if (!res.ok) throw json
+    // a proxy or crashed server may answer with a non-JSON body
+    const json = await res.json().catch(() => null)
+    if (!res.ok || json?.status !== 'success') {
+      throw new EmailServiceError(json?.error ?? 'Unexpected response from email API', res.status)
+    }
 
     return json
   }
